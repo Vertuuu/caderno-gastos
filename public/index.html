@@ -326,7 +326,9 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .row input.val { text-align: right; font-family: var(--f-num); width: 112px; }
 /* edição: nome na linha de cima; valor, data e salvar embaixo */
 .row.with-day { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; padding-block: 6px; row-gap: 6px; }
-.row.with-day > input:first-child { grid-column: 1 / -1; }
+.row.with-day > input:first-child, .row.with-day > .ctxpick { grid-column: 1 / -1; }
+.row .ctxpick { display: flex; align-items: center; gap: 8px; font-size: calc(12.5px * var(--fs)); color: var(--muted); }
+.row .ctxsel { border: 1px solid var(--line); border-radius: calc(7px * var(--rk)); padding: 5px 7px; background: var(--surface); color: var(--ink); min-width: 0; width: 100%; }
 .row.with-day input.val, .row.with-day input.date { width: 100%; }
 .row input.date { font-family: var(--f-num); font-variant-numeric: tabular-nums; font-size: calc(13px * var(--fs)); padding-inline: 6px; color-scheme: light dark; }
 /* coluna da data: discreta; cor só em conta vencida, vencendo hoje ou nos próximos dias */
@@ -484,7 +486,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .instopts select { border: 1px solid var(--line); border-radius: calc(8px * var(--rk)); padding: 5px 7px; background: var(--surface); color: inherit; font: inherit; font-size: calc(13px * var(--fs)); }
 @media (max-width: 640px) {
   /* no celular, campos com letra igual à dos outros campos (menor que isso, o iPhone dá zoom ao tocar) */
-  .sortsel select, .itemsort select, .row input.date, .adder .instopts input, .instopts select, .payline select, .menu .payline input, .imp-table select, .imp-addrule input, .imp-addrule select { font-size: calc(15px * var(--fs)); }
+  .sortsel select, .itemsort select, .row .ctxsel, .row input.date, .adder .instopts input, .instopts select, .payline select, .menu .payline input, .imp-table select, .imp-addrule input, .imp-addrule select { font-size: calc(15px * var(--fs)); }
 }
 .instprev { margin: 0; font-size: calc(13px * var(--fs)); font-weight: 600; color: var(--ink); font-family: var(--f-num); }
 .instlist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
@@ -2263,6 +2265,11 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
       const shown = dateOf(mid, entryDay(mid, e));      // registro antigo sem dia: mostra o dia em que foi lançado
       const dIn = dateInput(mid, { value: shown, "aria-label": isIn ? "Data do recebimento" : "Data do gasto ou vencimento",
         title: isIn ? "Dia em que o dinheiro cai (vazio = hoje)" : "Dia do gasto; data futura vira conta a vencer (vazio = hoje)" });
+      // tabela: move o registro para outra tabela do mesmo tipo (também tira do cartão "Sem tabela")
+      const opts = sortedCtxs(e.kind), here = opts.some(c => c.id === e.ctx);
+      const sel = opts.length > (here ? 1 : 0) ? el("select", { class: "ctxsel", "aria-label": "Tabela", title: e.inst ? "Mover para outra tabela (a compra parcelada vai inteira)" : "Mover para outra tabela" },
+        ...(here ? [] : [el("option", { value: "", selected: true }, "Sem tabela · escolha")]),
+        ...opts.map(c => { const o = el("option", { value: c.id }, c.name); if (c.id === e.ctx) o.selected = true; return o; })) : null;
       const err = el("p", { class: "row-err", role: "alert", hidden: true });
       let done = false;
       // explicit = Enter ou ✓: com erro, a edição fica aberta mostrando o motivo.
@@ -2281,6 +2288,8 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
           const t = entries().find(x => x.id === e.id);   // versão atual (a sincronização pode ter trocado o objeto)
           // data não mexida: mantém o dia salvo (um vencimento no dia 31 continua 31 num mês mais curto)
           const day = dIn.value === shown && t ? t.day || entryDay(mid, t) : dayFromDate(mid, dIn.value) || defaultDay(mid);
+          const to = sel && sel.value && t && sel.value !== t.ctx ? sel.value : null;
+          if (t && to) moveEntry(t, to);
           if (t && name && value > 0 && (name !== t.name || value !== t.value || day !== t.day)) {
             if (day !== t.day) {
               delete t.part; t.day = day;                  // dia escolhido à mão deixa de seguir a regra
@@ -2289,6 +2298,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
             t.name = name; t.value = value;
             store.saveMonth(state.selected); hist.label(`"${name}" editado`);
           }
+          if (t && to) hist.label(`"${t.name}" movido para ${findCtx(to)[1].name}`);
         }
         // só fecha a edição se ela ainda for deste item (um clique em outro item já pode ter aberto aquele)
         if (state.edit && state.edit.id === e.id) state.edit = null;
@@ -2296,10 +2306,10 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
       };
       const keys = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); commit(true, true); } if (ev.key === "Escape") commit(false); };
       [n, v, dIn].forEach(i => i.addEventListener("input", () => { err.hidden = true; }));
-      n.addEventListener("keydown", keys); v.addEventListener("keydown", keys); dIn.addEventListener("keydown", keys);
+      [n, v, dIn, sel].forEach(i => i && i.addEventListener("keydown", keys));
       n.setAttribute("enterkeyhint", "done"); v.setAttribute("enterkeyhint", "done");
       // nome em cima; valor e data embaixo, na mesma ordem das colunas da lista
-      const li = el("li", { class: "row with-day" }, n, v, dIn, el("button", { class: "iconbtn", "aria-label": "Salvar", title: "Salvar (Enter)", onmousedown: (ev) => ev.preventDefault(), onclick: () => commit(true, true) }, "✓"), err);
+      const li = el("li", { class: "row with-day" }, n, v, dIn, el("button", { class: "iconbtn", "aria-label": "Salvar", title: "Salvar (Enter)", onmousedown: (ev) => ev.preventDefault(), onclick: () => commit(true, true) }, "✓"), sel ? el("label", { class: "ctxpick" }, el("span", {}, "Tabela"), sel) : null, err);
       // Saindo do item: se o mouse/dedo ainda está pressionado (clique em outro lugar), espera o clique
       // terminar antes de salvar e redesenhar; antes, o redesenho apagava o alvo e o clique se perdia.
       li.addEventListener("focusout", () => {
@@ -2316,6 +2326,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
         const f = state.edit.field;
         focusAfterRender = () => {
           if (f === "date") { dIn.focus(); try { dIn.showPicker(); } catch (x) {} return; }   // clique na data: já abre o calendário
+          if (f === "ctx" && sel) { sel.focus(); return; }
           const t = f === "value" ? v : n; t.focus(); t.select();
         };
       }
@@ -2905,6 +2916,18 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
     hist.label(`"${copy.name}" duplicado`);
     render();
     showToast(`"${copy.name}" duplicado`);
+  }
+  // Move o registro para outra tabela. Parcela de compra parcelada leva a compra toda: a compra,
+  // as parcelas já lançadas em todos os meses e as próximas que forem criadas.
+  function moveEntry(t, to) {
+    const p = t.inst && state.plans.find(x => x.id === t.inst.plan);
+    if (!p) { t.ctx = to; delete t.part; store.saveMonth(state.selected); return; }
+    p.ctx = to; store.savePlans();
+    monthIds().forEach(m => {
+      let hit = false;
+      state.months[m].entries.forEach(x => { if (x.inst && x.inst.plan === p.id) { x.ctx = to; delete x.part; hit = true; } });
+      if (hit) store.saveMonth(m);
+    });
   }
   function removeEntry(id) {
     const mid = state.selected, list = state.months[mid].entries;
