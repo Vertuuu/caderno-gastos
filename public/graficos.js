@@ -608,14 +608,15 @@
     }
 
     const empty = !months.length;
-    root.replaceChildren(
+    // replaceChildren escreve "null" na tela se receber null: filtra os cards ausentes
+    root.replaceChildren(...[
       el("div", { class: "chartshead" }, el("h2", {}, "Gráficos")),
       filters,
       empty ? el("p", { class: "cempty" }, "Nenhum mês registrado neste período.") : kpis,
       empty ? null : el("div", { class: "cgrid" }, compCard, insCard),
       empty ? null : evoCard,
       empty ? null : trendCard,
-      empty ? null : tableCard);
+      empty ? null : tableCard].filter(Boolean));
     if (!root.dataset.tips) { bindTips(root); root.dataset.tips = "1"; }
     if (tip) tip.hidden = true;
   }
