@@ -770,7 +770,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   <div class="inner" id="app">
     <div class="welcome" id="welcome" hidden>
       <h2>Comece pelo mês atual</h2>
-      <p>Cada mês tem suas próprias entradas e saídas. As tabelas (Salário, Comida, Uber…) valem para todos os meses, e você pode copiar os gastos fixos de um mês para o próximo.</p>
+      <p>Cada mês tem suas próprias entradas e saídas. Cada mês novo começa com as tabelas (Salário, Comida, Uber…) do mês anterior, e você pode copiar os gastos fixos de um mês para o próximo.</p>
       <button class="btn solid" id="startMonth">Criar mês</button>
     </div>
 
@@ -1170,9 +1170,12 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
     const used = new Set(((state.months[mid] && state.months[mid].entries) || []).map(e => e.ctx));
     return ctxs(kind).filter(c => !hid.has(c.id) || used.has(c.id));
   }
-  // um mês novo herda as exclusões do mês anterior mais recente (a tabela excluída não volta sozinha)
+  // Um mês novo herda as tabelas do mês anterior mais recente como estão no momento da criação: a tabela
+  // excluída lá não volta e a tabela criada lá depois que este mês existir não chega aqui. Sem mês anterior,
+  // vale o seguinte mais próximo (um mês criado antes de todos não ganha tabelas criadas depois).
   function inheritedHide(mid) {
-    const prev = monthIds().filter(x => x < mid).pop();
+    const ids = monthIds().filter(x => x !== mid);
+    const prev = ids.filter(x => x < mid).pop() || ids.find(x => x > mid);
     if (!prev) return [];
     const known = new Set([...ctxs("income"), ...ctxs("expense")].map(c => c.id));
     return [...hiddenIn(prev)].filter(id => known.has(id));
@@ -2523,16 +2526,32 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
     const add = (name) => {
       name = name.trim().replace(/\s+/g, " ");
       if (!name) { input.focus(); return; }
+      const mid = state.selected, cur = state.months[mid];
       const same = ctxs(kind).find(c => plainName(c.name) === plainName(name));
+      if (same && cur && !shownCtxs(kind).includes(same)) {
+        // a tabela existe em outros meses mas não neste: volta para este mês, com o mesmo histórico e cor
+        cur.hide = (cur.hide || []).filter(x => x !== same.id);
+        store.saveMonth(mid);
+        hist.label(`Tabela "${same.name}" criada em ${monthLabel(mid)}`);
+        state.focusAdder = same.id;
+        return render();
+      }
       if (same) { err.textContent = `Já existe uma tabela "${same.name}".`; err.hidden = false; return; }
       const c = { id: uid(), name };
       state.settings[kind] = [...ctxs(kind), c];
       store.saveSettings();
-      hist.label(`Tabela "${name}" criada`);
+      // a tabela nova é só do mês aberto: os outros meses que já existem não a recebem. Os meses criados
+      // depois herdam do mês anterior a eles (ver inheritedHide).
+      if (cur) for (const m of monthIds()) {
+        if (m === mid) continue;
+        state.months[m].hide = [...new Set([...(state.months[m].hide || []), c.id])];
+        store.saveMonth(m);
+      }
+      hist.label(cur ? `Tabela "${name}" criada em ${monthLabel(mid)}` : `Tabela "${name}" criada`);
       state.focusAdder = c.id;
       render();
     };
-    const taken = new Set(ctxs(kind).map(c => plainName(c.name)));
+    const taken = new Set(shownCtxs(kind).map(c => plainName(c.name)));
     const sugg = SUGGEST[kind].filter(s => !taken.has(plainName(s))).slice(0, 4);
     return el("div", { class: "newcard" },
       el("span", { class: "ttl" }, isIn ? "+ Nova tabela de entradas" : "+ Nova tabela de saídas"),
@@ -3147,7 +3166,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   function openNewMonth() {
     const ids = monthIds();
     $("newMonthInput").value = ids.length ? shiftMonth(ids[ids.length - 1], 1) : currentMonthId();
-    state.copySel = defaultCopySel();
+    state.copySel = defaultCopySel($("newMonthInput").value);
     $("newMonthSheet").hidden = false;
     renderCopy();
     $("newMonthInput").focus();
