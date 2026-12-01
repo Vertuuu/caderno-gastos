@@ -8,14 +8,14 @@
   const MONTHS_SHORT = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
 
   // Preferências guardadas neste aparelho; valores desconhecidos voltam ao padrão.
-  const ALLOWED = { period: ["month", "semester", "year"], data: ["expense", "income", "all"], comp: ["donut", "bars", "columns"], evo: ["stacked", "lines"], rank: ["total", "freq"] };
-  const cs = { period: "month", key: null, data: "expense", comp: "donut", evo: "stacked", rank: "total" };
+  const ALLOWED = { period: ["month", "semester", "year"], data: ["expense", "income", "all"], comp: ["donut", "bars", "columns"], evo: ["stacked", "lines"], rank: ["total", "freq"], recSort: ["total", "count"] };
+  const cs = { period: "month", key: null, data: "expense", comp: "donut", evo: "stacked", rank: "total", recSort: "total" };
   (() => {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(PREF_KEY)) || {}; } catch (e) {}
     for (const [k, list] of Object.entries(ALLOWED)) if (list.includes(saved[k])) cs[k] = saved[k];
   })();
-  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ period: cs.period, data: cs.data, comp: cs.comp, evo: cs.evo, rank: cs.rank })); } catch (e) {} };
+  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ period: cs.period, data: cs.data, comp: cs.comp, evo: cs.evo, rank: cs.rank, recSort: cs.recSort })); } catch (e) {} };
 
   let api = null;
   const $ = (id) => document.getElementById(id);
@@ -108,6 +108,36 @@
   const byTotal = (a, b) => b.total - a.total;
   const byFreq = (a, b) => b.present - a.present || b.count - a.count || b.total - a.total;
 
+  // Lançamentos agrupados pelo nome (sem diferença de maiúsculas, acentos e espaços), em qualquer tabela.
+  const normName = (s) => api.plainName(String(s || "")).trim().replace(/\s+/g, " ");
+  function nameGroups(months, kind) {
+    const known = new Set(api.ctxs(kind).map(c => c.id)), map = new Map();
+    months.forEach((m, i) => {
+      for (const e of (api.state.months[m] ? api.state.months[m].entries : [])) {
+        if (e.kind !== kind) continue;
+        const key = normName(e.name);
+        if (!key) continue;
+        if (!map.has(key)) map.set(key, { key, spell: new Map(), cents: months.map(() => 0), ctx: new Map(), items: [] });
+        const g = map.get(key), c = Math.round(e.value * 100), cid = known.has(e.ctx) ? e.ctx : ORPHAN, nm = String(e.name).trim();
+        g.spell.set(nm, (g.spell.get(nm) || 0) + 1);
+        g.cents[i] += c;
+        const t = g.ctx.get(cid) || { id: cid, cents: 0, count: 0 };
+        t.cents += c; t.count++; g.ctx.set(cid, t);
+        g.items.push({ m, i, day: api.entryDay(m, e), ctx: cid, value: e.value });
+      }
+    });
+    return [...map.values()].map(g => {
+      const values = g.cents.map(c => c / 100), present = values.filter(v => v !== 0).length;
+      const total = api.sumMoney(values), count = g.items.length;
+      const peak = values.reduce((p, v, i) => v > values[p] ? i : p, 0);
+      const label = [...g.spell].sort((a, b) => b[1] - a[1])[0][0];
+      const tables = [...g.ctx.values()].map(t => ({ id: t.id, label: ctxName(t.id), color: ctxColor(kind, t.id), total: t.cents / 100, count: t.count }))
+        .sort((a, b) => b.total - a.total || b.count - a.count);
+      const items = g.items.sort((a, b) => b.i - a.i || b.day - a.day);
+      return { key: g.key, label, values, total, count, present, avgPer: total / count, avgMonth: present ? total / present : 0, peak, tables, items };
+    });
+  }
+
   // ---------- Formatação ----------
   const pct = (v, base) => base > 0 ? v / base * 100 : 0;
   const fmtPct = (p, d = 0) => `${p.toLocaleString("pt-BR", { maximumFractionDigits: d, minimumFractionDigits: d })}%`;
@@ -126,6 +156,16 @@
   function delta(cur, prev) {
     if (!(prev > 0)) return null;
     return (cur - prev) / prev * 100;
+  }
+  // Mini barras do mês a mês (um valor por mês do período)
+  function spark(values, color) {
+    const M = values.length, max = Math.max(...values), w = 9, gap = 3, H = 26;
+    const g = svg("svg", { viewBox: `0 0 ${M * (w + gap) - gap} ${H}`, width: M * (w + gap) - gap, height: H, class: "spark", "aria-hidden": "true" });
+    values.forEach((v, i) => {
+      const h = v > 0 ? Math.max(v / max * H, 2) : 2;
+      g.append(svg("rect", { x: i * (w + gap), y: H - h, width: w, height: h, rx: 1.5, fill: v > 0 ? color : "var(--line)" }));
+    });
+    return g;
   }
 
   // ---------- Tooltip ----------
@@ -434,6 +474,116 @@
   }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+  // ---------- Gastos recorrentes ----------
+  // Busca, "mostrar todos" e linhas abertas valem só enquanto a tela está aberta (não são salvos).
+  const rs = { q: "", all: false, open: new Set() };
+  const REC_LIMIT = 10;
+  const byCount = (a, b) => b.count - a.count || b.total - a.total;
+  const dateTxt = (m, day) => { const [y, mo] = ym(m); return `${String(day).padStart(2, "0")}/${String(mo).padStart(2, "0")}/${String(y).slice(2)}`; };
+
+  function recurringInsights(rec, ctx) {
+    const { months, prevMonths, period, byMonth, tout } = ctx;
+    const out = [];
+    const add = (tone, icon, html) => out.push({ tone, icon, html });
+    const b = (t) => `<b>${escapeHtml(t)}</b>`;
+    if (!rec.length) return out;
+    const plabel = { month: "mês", semester: "semestre", year: "ano" }[period];
+    const prevLabel = { month: "ao mês anterior", semester: "ao semestre anterior", year: "ao ano anterior" }[period];
+    const sum = api.sumMoney(rec.map(r => r.total));
+    add("info", "↻", `${rec.length} ${rec.length === 1 ? "gasto se repetiu" : "gastos se repetiram"} no ${plabel} e somam ${b(api.fmt(sum))}${tout > 0 ? `, ${b(fmtPct(pct(sum, tout)))} de tudo que foi gasto` : ""}.`);
+    const top = rec.slice().sort(byTotal)[0];
+    add("info", "★", `O que mais pesou: ${b(top.label)}, ${b(api.fmt(top.total))} em ${top.count} vezes (${api.fmt(top.avgPer)} por vez).`);
+    const freq = rec.slice().sort(byCount)[0];
+    if (freq !== top) add("info", "#", `O que mais se repete: ${b(freq.label)}, ${b(`${freq.count} vezes`)} (${api.fmt(freq.total)} no total).`);
+    const multi = rec.filter(r => r.tables.length > 1).sort(byTotal)[0];
+    if (multi) add("info", "⇄", `${b(multi.label)} aparece em ${multi.tables.length} tabelas: ${multi.tables.slice(0, 4).map(t => `${escapeHtml(t.label)} (${api.fmt(t.total)})`).join(", ")}${multi.tables.length > 4 ? " e outras" : ""}.`);
+    const M = months.length;
+    if (byMonth && M > 1) {
+      const always = rec.filter(r => r.present === M).sort(byTotal);
+      if (always.length) add("info", "≋", `Em todos os ${M} meses: ${always.slice(0, 5).map(r => b(r.label)).join(", ")}${always.length > 5 ? ` e mais ${always.length - 5}` : ""}.`);
+    }
+    if (prevMonths.length) {
+      const prev = new Map(nameGroups(prevMonths, "expense").map(g => [g.key, g]));
+      const ch = rec.map(r => ({ r, p: prev.get(r.key) })).filter(x => x.p && x.p.avgPer > 0)
+        .map(x => ({ ...x, d: delta(x.r.avgPer, x.p.avgPer) })).filter(x => Math.abs(x.d) >= 5).sort((a, c) => c.d - a.d);
+      const up = ch[0], down = ch[ch.length - 1];
+      if (up && up.d > 0) add("warn", "↑", `${b(up.r.label)} ficou ${b(fmtPct(up.d))} mais caro por vez em relação ${prevLabel} (${api.fmt(up.p.avgPer)} → ${api.fmt(up.r.avgPer)}).`);
+      if (down && down.d < 0) add("good", "↓", `${b(down.r.label)} ficou ${b(fmtPct(-down.d))} mais barato por vez (${api.fmt(down.p.avgPer)} → ${api.fmt(down.r.avgPer)}).`);
+    }
+    return out;
+  }
+
+  function recurringCard(ctx) {
+    const { months, byMonth } = ctx;
+    const M = months.length, showMonths = byMonth && M > 1;
+    const groups = nameGroups(months, "expense").filter(g => g.total > 0);
+    const rec = groups.filter(g => g.count >= 2);
+    const sorter = cs.recSort === "count" ? byCount : byTotal;
+    const cols = showMonths ? 8 : 5;
+    const tipMonths = (r) => [r.label, ...months.map((m, i) => `${shortMonth(m)}: ${r.values[i] > 0 ? api.fmt(r.values[i]) : "–"}`)].join("\n");
+    const tipTables = (r) => [r.label, ...r.tables.map(t => `${t.label}: ${api.fmt(t.total)} (${t.count}x)`)].join("\n");
+    const dot = (t) => el("i", { style: `background:${t.color}` });
+    const detail = (r) => el("div", { class: "rdet" },
+      el("div", {}, el("h4", {}, "Por tabela"),
+        el("ul", { class: "rdlist" }, ...r.tables.map(t => el("li", {},
+          el("span", { class: "tname" }, dot(t), t.label), el("span", { class: "muted" }, `${t.count}x`), el("span", { class: "num" }, api.fmt(t.total)))))),
+      el("div", {}, el("h4", {}, `Lançamentos (${r.count})`),
+        el("ul", { class: "rdlist" }, ...r.items.map(it => el("li", {},
+          el("span", { class: "num muted" }, dateTxt(it.m, it.day)), el("span", {}, ctxName(it.ctx)), el("span", { class: "num" }, api.fmt(it.value)))))));
+
+    const body = el("div", { class: "recbody" });
+    const draw = () => {
+      const q = normName(rs.q);
+      // com busca, entram também os nomes que aparecem uma vez só
+      const list = (q ? groups.filter(g => g.key.includes(q)) : rec).slice().sort(sorter);
+      const shown = rs.all || q ? list : list.slice(0, REC_LIMIT);
+      let summary = null;
+      if (q && list.length) {
+        const tot = api.sumMoney(list.map(g => g.total)), n = list.reduce((s, g) => s + g.count, 0);
+        const mset = months.filter((m, i) => list.some(g => g.values[i] !== 0)).length;
+        summary = el("p", { class: "recsum" }, `Tudo com “${rs.q.trim()}”: `, el("b", {}, api.fmt(tot)), ` em ${n} ${n === 1 ? "lançamento" : "lançamentos"}`,
+          showMonths ? `, ${mset} de ${M} meses, média de ` : "", showMonths ? el("b", {}, api.fmt(tot / Math.max(mset, 1))) : null, showMonths ? " por mês com registro" : "",
+          list.length > 1 ? ` (${list.length} nomes diferentes)` : "", ".");
+      } else if (q) summary = el("p", { class: "cempty" }, `Nenhum gasto com “${rs.q.trim()}” neste período.`);
+      const rows = [];
+      shown.forEach(r => {
+        const open = rs.open.has(r.key);
+        rows.push(el("tr", { class: `rrow${open ? " open" : ""}` },
+          el("td", { class: "rname" }, el("button", { type: "button", class: "rtoggle", "aria-expanded": String(open), onclick: () => { if (open) rs.open.delete(r.key); else rs.open.add(r.key); draw(); } },
+            el("span", { class: "chev", "aria-hidden": "true" }, "›"), el("span", {}, r.label))),
+          el("td", { "data-label": "Tabelas", "data-tip": tipTables(r), tabindex: "0" }, el("span", { class: "rtabs" },
+            ...r.tables.slice(0, 3).map(t => el("span", { class: "tname" }, dot(t), t.label)), r.tables.length > 3 ? el("span", { class: "muted" }, `+${r.tables.length - 3}`) : null)),
+          el("td", { class: "num r", "data-label": "Vezes" }, String(r.count)),
+          el("td", { class: "num r", "data-label": "Total (R$)" }, api.fmtPlain(r.total)),
+          el("td", { class: "num r", "data-label": "Média por vez" }, api.fmtPlain(r.avgPer)),
+          showMonths ? el("td", { class: "num r", "data-label": "Meses" }, `${r.present}/${M}`) : null,
+          showMonths ? el("td", { class: "num r", "data-label": "Média/mês com registro" }, api.fmtPlain(r.avgMonth)) : null,
+          showMonths ? el("td", { class: "rspark", "data-label": "Mês a mês", "data-tip": tipMonths(r), tabindex: "0" }, spark(r.values, r.tables[0].color)) : null));
+        if (open) rows.push(el("tr", { class: "rdetail" }, el("td", { colspan: String(cols) }, detail(r))));
+      });
+      const table = shown.length ? el("div", { class: "scrollx" }, el("table", { class: `ctable trec${showMonths ? " wide" : ""}` },
+        el("thead", {}, el("tr", {}, el("th", {}, "Nome"), el("th", {}, "Tabelas"), el("th", { class: "r" }, "Vezes"), el("th", { class: "r" }, "Total (R$)"), el("th", { class: "r" }, "Média por vez"),
+          showMonths ? el("th", { class: "r" }, "Meses") : null, showMonths ? el("th", { class: "r" }, "Média/mês com registro") : null, showMonths ? el("th", {}, "Mês a mês") : null)),
+        el("tbody", {}, ...rows)))
+        : q ? null : el("p", { class: "cempty" }, "Nenhum gasto se repetiu neste período.");
+      const more = !q && list.length > REC_LIMIT
+        ? el("button", { type: "button", class: "recmore", onclick: () => { rs.all = !rs.all; draw(); } }, rs.all ? "Mostrar menos" : `Mostrar todos (${list.length})`) : null;
+      body.replaceChildren(...[summary, table, more].filter(Boolean));
+    };
+    draw();
+
+    const ins = recurringInsights(rec, ctx);
+    const search = el("input", { type: "search", id: "recQ", class: "recq", placeholder: "Buscar nome (ex.: Zaffari)", "aria-label": "Buscar gasto pelo nome",
+      autocomplete: "off", enterkeyhint: "search", value: rs.q, oninput: (e) => { rs.q = e.target.value; draw(); } });
+    return el("section", { class: "ccard rec" },
+      el("header", { class: "chead" },
+        el("div", {}, el("h3", {}, "Gastos recorrentes"), el("p", {}, "Gastos com o mesmo nome que se repetem no período, em qualquer tabela. Toque num nome para ver os lançamentos.")),
+        seg("Ordenar recorrentes", cs.recSort, [["total", "Maior valor"], ["count", "Mais vezes"]], (v) => update({ recSort: v }))),
+      ins.length ? el("ul", { class: "inslist" }, ...ins.map(i => { const li = el("li", { class: `t-${i.tone}` }, el("span", { class: "ico", "aria-hidden": "true" }, i.icon)); const sp = el("span", {}); sp.innerHTML = i.html; li.append(sp); return li; })) : null,
+      search,
+      body);
+  }
+
   // ---------- Controles ----------
   function seg(name, value, options, onChange) {
     return el("div", { class: "cseg", role: "group", "aria-label": name },
@@ -578,15 +728,6 @@
       const kinds = mode === "all" ? ["expense", "income"] : [mode];
       const st = kinds.flatMap(k => tableStats(months, k).sort(cs.rank === "freq" ? byFreq : byTotal));
       const M = months.length;
-      const spark = (r) => {
-        const max = Math.max(...r.values), w = 9, gap = 3, H = 26;
-        const g = svg("svg", { viewBox: `0 0 ${M * (w + gap) - gap} ${H}`, width: M * (w + gap) - gap, height: H, class: "spark", "aria-hidden": "true" });
-        r.values.forEach((v, i) => {
-          const h = v > 0 ? Math.max(v / max * H, 2) : 2;
-          g.append(svg("rect", { x: i * (w + gap), y: H - h, width: w, height: h, rx: 1.5, fill: v > 0 ? r.color : "var(--line)" }));
-        });
-        return g;
-      };
       const tipOf = (r) => [`${r.label}`, ...months.map((m, i) => `${shortMonth(m)}: ${r.values[i] > 0 ? api.fmt(r.values[i]) : "–"}`)].join("\n");
       const what = mode === "income" ? "entradas" : mode === "expense" ? "gastos" : "lançamentos";
       trendCard = el("section", { class: "ccard trend" },
@@ -599,13 +740,19 @@
           el("tbody", {}, ...st.map(r => el("tr", {},
             el("td", {}, el("span", { class: "tname" }, el("i", { style: `background:${r.color}` }), r.label)),
             mode === "all" ? el("td", {}, r.kind === "income" ? "Entrada" : "Gasto") : null,
-            el("td", { "data-tip": tipOf(r), tabindex: "0" }, spark(r)),
+            el("td", { "data-tip": tipOf(r), tabindex: "0" }, spark(r.values, r.color)),
             el("td", { class: "num r" }, api.fmtPlain(r.total)),
             el("td", { class: "num r" }, `${r.present}/${M}`),
             el("td", { class: "num r" }, String(r.count)),
             el("td", { class: "num r" }, api.fmtPlain(r.avg)),
             el("td", { class: "nowrap" }, `${shortMonth(months[r.peak])} · `, el("span", { class: "num" }, api.fmtPlain(r.values[r.peak])))))))) : el("p", { class: "cempty" }, "Sem registros neste período."));
     }
+
+    // Gastos recorrentes (some no modo Entradas)
+    const recCard = mode === "income" || !months.length ? null : recurringCard({ months, prevMonths, period: cs.period, byMonth, tout });
+    // a tela inteira é refeita (ex.: dados chegando de outro aparelho): a busca não perde o foco
+    const typing = document.activeElement && document.activeElement.id === "recQ" ? document.activeElement : null;
+    const caret = typing ? [typing.selectionStart, typing.selectionEnd] : null;
 
     const empty = !months.length;
     // replaceChildren escreve "null" na tela se receber null: filtra os cards ausentes
@@ -616,9 +763,11 @@
       empty ? null : el("div", { class: "cgrid" }, compCard, insCard),
       empty ? null : evoCard,
       empty ? null : trendCard,
+      empty ? null : recCard,
       empty ? null : tableCard].filter(Boolean));
     if (!root.dataset.tips) { bindTips(root); root.dataset.tips = "1"; }
     if (tip) tip.hidden = true;
+    if (typing && $("recQ")) { const q = $("recQ"); q.focus({ preventScroll: true }); try { q.setSelectionRange(...caret); } catch (e) {} }
   }
 
   window.renderCharts = (a) => { api = a; render(); };

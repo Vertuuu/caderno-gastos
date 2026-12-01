@@ -115,6 +115,33 @@ svg:has(.is-hot) .mark:not(.is-hot) { opacity: .45; }
 .tname { display: inline-flex; align-items: center; gap: 8px; }
 .tname i { width: 10px; height: 10px; border-radius: calc(3px * var(--rk)); flex: none; }
 
+/* gastos recorrentes */
+.recq { border: 1px solid var(--line); border-radius: calc(10px * var(--rk)); padding: 8px 12px; background: var(--surface); font-size: calc(15px * var(--fs)); width: min(100%, 340px); }
+.recbody { display: grid; gap: 10px; }
+.recsum { margin: 0; padding: 10px 12px; border-radius: calc(10px * var(--rk)); background: var(--sunk); font-size: calc(14px * var(--fs)); line-height: 1.5; }
+.recsum b { font-weight: 600; font-family: var(--f-num); }
+.trec { min-width: 560px; }
+.trec.wide { min-width: 860px; }
+.trec td { vertical-align: middle; }
+.trec .rname { font-weight: 600; }
+.rtoggle { border: 0; background: transparent; padding: 4px 6px 4px 0; display: inline-flex; align-items: center; gap: 6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.rtoggle:hover { text-decoration: underline; text-underline-offset: 3px; }
+.rtoggle .chev { display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; }
+.rtoggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.rtabs { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: calc(13px * var(--fs)); }
+.rspark .spark { display: block; }
+.trec [data-tip]:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
+.trec .rrow.open td { border-bottom-color: transparent; }
+.rdetail td { background: var(--sunk); padding: 12px 14px; }
+.rdet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 18px; }
+.rdet h4 { margin: 0 0 6px; font-size: calc(12px * var(--fs)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.rdlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 260px; overflow-y: auto; padding-right: 6px; }
+.rdlist li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--hair); font-size: calc(13.5px * var(--fs)); }
+.rdlist li:last-child { border-bottom: 0; }
+.rdlist .num { text-align: right; }
+.recmore { justify-self: start; border: 1px solid var(--line); background: var(--surface); border-radius: calc(9px * var(--rk)); padding: 7px 14px; font-weight: 500; color: var(--ink); }
+.recmore:hover { background: var(--sunk); }
+
 /* tooltip */
 .ctip { position: fixed; z-index: 30; pointer-events: none; background: var(--ink); color: var(--surface); border-radius: calc(10px * var(--rk)); padding: 8px 12px; font-size: calc(13px * var(--fs)); display: grid; gap: 2px; max-width: 260px; box-shadow: 0 10px 28px rgb(0 0 0 / .25); font-variant-numeric: tabular-nums; }
 .ctip strong { font-weight: 600; }
@@ -138,4 +165,21 @@ svg:has(.is-hot) .mark:not(.is-hot) { opacity: .45; }
   .crow .clab { width: 64px; flex: none; }
   .crow .cseg { flex: 1; min-width: 0; }
   .crow .cseg button { flex: 1; min-width: 0; min-height: 36px; padding-inline: 4px; }
+}
+/* Celular: cada gasto recorrente vira um cartão (nome em cima, rótulo à esquerda e valor à direita) */
+@media (max-width: 640px) {
+  .rec .scrollx { overflow: visible; }
+  .trec, .trec.wide { min-width: 0; }
+  .trec thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .trec, .trec tbody, .trec tr, .trec td { display: block; }
+  .trec .rrow { border: 1px solid var(--line); border-radius: calc(12px * var(--rk)); padding: 6px 12px; margin-bottom: 8px; }
+  .trec .rrow.open { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-style: dashed; margin-bottom: 0; }
+  .trec td { border: 0; padding: 5px 0; }
+  .trec td[data-label] { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: right; }
+  .trec td[data-label]::before { content: attr(data-label); flex: none; text-align: left; font-size: calc(12px * var(--fs)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .trec .rtabs { justify-content: flex-end; }
+  .rtoggle { min-height: 40px; width: 100%; }
+  .trec .rdetail td { padding: 10px 12px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 calc(12px * var(--rk)) calc(12px * var(--rk)); margin-bottom: 8px; }
+  .rdet { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .recq { width: 100%; }
 }
