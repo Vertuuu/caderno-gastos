@@ -3407,7 +3407,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   // API usada pela página de gráficos (graficos.js)
   const chartsApi = {
     state, el, fmt, fmtPlain, monthLabel, monthIds, findCtx, colorOf, ctxs, parseMoney, uid, store, confirmDialog, toneSet, toneOf, lookOf,
-    currentMonthId, shiftMonth, sumMoney, plainName,
+    currentMonthId, shiftMonth, sumMoney, plainName, entryDay,
     setUndo(fn, text) { showToast(text, 10000); },   // o desfazer agora vem do histórico (fn não é mais usada)
     historyLabel(text) { hist.label(text); },
   };
