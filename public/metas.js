@@ -50,7 +50,9 @@
     }
     return out;
   }
-  const fromEntries = (g) => round2(contributions(g).reduce((s, x) => s + x.entry.value, 0));
+  // Só soma ao guardado o registro marcado como pago. Registro antigo sem data não tem a bolinha de paga: conta.
+  const isSaved = (e) => !!e.paid || !e.day;
+  const fromEntries = (g) => round2(contributions(g).filter(x => isSaved(x.entry)).reduce((s, x) => s + x.entry.value, 0));
   // Mês que recebe a parcela: o mês atual do calendário; se ele não existir, é criado.
   function targetMonth() {
     const id = api.currentMonthId();
@@ -62,7 +64,8 @@
     const d = derive(g);
     const c = ensureGoalsCtx();
     const mid = targetMonth();
-    const entry = { id: api.uid(), kind: "expense", ctx: c.id, name: g.name, value: round2(d.monthly), at: Date.now() };
+    // a parcela lançada pela meta já foi guardada: entra hoje e paga
+    const entry = { id: api.uid(), kind: "expense", ctx: c.id, name: g.name, value: round2(d.monthly), at: Date.now(), day: new Date().getDate(), paid: true };
     api.state.months[mid].entries.push(entry);
     api.store.saveMonth(mid);
     render();
@@ -79,8 +82,9 @@
   //                   não gastam dois meses, então o mensal dos próximos meses diminui.
   //   base "monthly": o gasto mensal é fixo (g.monthly); meses restantes = falta ÷ mensal, arredondado para cima.
   function derive(g) {
-    const contrib = contributions(g);
+    const all = contributions(g), contrib = all.filter(x => isSaved(x.entry));
     const linked = round2(contrib.reduce((s, x) => s + x.entry.value, 0));
+    const pending = round2(all.reduce((s, x) => s + (isSaved(x.entry) ? 0 : x.entry.value), 0));
     const manual = g.saved || 0;
     const saved = round2(manual + linked);
     const remaining = round2(Math.max(g.value - saved, 0));
@@ -105,7 +109,7 @@
     const surplus = g.basis === "monthly" && remaining > 0 ? round2(months * g.monthly - remaining) : 0;
     const n = (k) => `${k} ${k === 1 ? "mês" : "meses"}`;
     return {
-      monthly, months, totalMonths, paidMonths, saved, linked, manual, remaining, left, surplus,
+      monthly, months, totalMonths, paidMonths, saved, linked, pending, pendingCount: all.length - contrib.length, manual, remaining, left, surplus,
       over: round2(Math.max(saved - g.value, 0)),
       pct: Math.min(saved / g.value * 100, 100),
       done: saved >= g.value - 0.005,
@@ -190,7 +194,7 @@
     // "Guardado" = valor informado à mão + registros da tabela Metas; editar ajusta só a parte manual
     else if (field === "saved") {
       const v = raw.trim() === "" ? 0 : api.parseMoney(raw), linked = fromEntries(g);
-      if (v >= 0 && v < linked - 0.005) notice = { id: g.id, text: `Mínimo ${api.fmt(linked)}: é o que já está na tabela Metas.` };
+      if (v >= 0 && v < linked - 0.005) notice = { id: g.id, text: `Mínimo ${api.fmt(linked)}: é o que já está pago na tabela Metas.` };
       else if (v >= 0) g.saved = round2(v - linked);
     }
     edit = null;
@@ -244,10 +248,12 @@
         d.surplus > 0 ? el("small", { class: "gsurplus" }, `sobram ${api.fmt(d.surplus)}`) : null), { cls: "num r", calc: g.basis === "monthly", title: g.basis === "monthly" ? `${d.formula}\nClique para definir os meses você mesmo` : "Clique para editar", label: "Meses para atingir" }),
       cell(g, "saved", el("span", { class: "gstack" }, api.fmtPlain(d.saved),
         d.over > 0 ? el("small", { class: "gsurplus" }, `${api.fmt(d.over)} de excedente`) : null,
-        d.linked > 0 ? el("small", { class: "glinked" }, `${contributions(g).length} na tabela Metas`) : null,
+        d.linked > 0 ? el("small", { class: "glinked" }, `${contributions(g).length - d.pendingCount} na tabela Metas`) : null,
+        d.pending > 0 ? el("small", { class: "glinked" }, `+ ${api.fmt(d.pending)} a pagar`) : null,
         notice && notice.id === g.id ? el("small", { class: "gsurplus", role: "alert" }, notice.text) : null), {
         cls: "num r", label: "Guardado",
-        title: `${api.fmt(d.linked)} em registros da tabela Metas (nome "${g.name}")` + (d.manual > 0 ? `\n+ ${api.fmt(d.manual)} informado à mão` : "") + "\nClique para ajustar o valor informado à mão",
+        title: `${api.fmt(d.linked)} em registros pagos da tabela Metas (nome "${g.name}")` + (d.pending > 0 ? `
+${api.fmt(d.pending)} lançado e ainda não pago: só conta depois de marcar como pago` : "") + (d.manual > 0 ? `\n+ ${api.fmt(d.manual)} informado à mão` : "") + "\nClique para ajustar o valor informado à mão",
       }),
       el("td", { class: "gprog" }, el("div", { class: "gp" },
         el("div", { class: "pbar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(d.pct)), "aria-label": `Progresso de ${g.name}`, title: `Faltam ${api.fmt(d.remaining)}` },
@@ -268,7 +274,7 @@
     const ok = await api.confirmDialog({
       title: `Excluir a meta "${g.name}"?`,
       text: d.linked > 0
-        ? `A meta sai desta lista. ${contributions(g).length === 1 ? "O registro dela na tabela Metas" : `Os ${contributions(g).length} registros dela na tabela Metas`} (${api.fmt(d.linked)}) ${contributions(g).length === 1 ? "continua" : "continuam"} nos lançamentos.`
+        ? `A meta sai desta lista. ${contributions(g).length === 1 ? "O registro dela na tabela Metas" : `Os ${contributions(g).length} registros dela na tabela Metas`} (${api.fmt(round2(d.linked + d.pending))}) ${contributions(g).length === 1 ? "continua" : "continuam"} nos lançamentos.`
         : "A meta sai desta lista.",
       details: [["Valor", api.fmt(g.value)], ["Guardado", api.fmt(d.saved)], ["Progresso", `${Math.round(d.pct)}%`]],
       ok: "Excluir meta",
@@ -342,7 +348,7 @@
       el("tfoot", {}, addRow));
 
     root.replaceChildren(
-      el("div", { class: "chartshead" }, el("h2", {}, "Metas"), el("p", {}, "Defina o gasto mensal ou os meses para atingir: o outro é calculado. O guardado soma os registros com o nome da meta na tabela Metas dos lançamentos.")),
+      el("div", { class: "chartshead" }, el("h2", {}, "Metas"), el("p", {}, "Defina o gasto mensal ou os meses para atingir: o outro é calculado. O guardado soma os registros pagos com o nome da meta na tabela Metas dos lançamentos.")),
       summary,
       el("section", { class: "ccard gcard" },
         el("div", { class: "scrollx" }, table),
