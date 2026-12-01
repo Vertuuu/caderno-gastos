@@ -149,6 +149,7 @@ Quando houver novidades aqui no repositório, você pode trazê-las para o seu a
 
 - **Tabelas de entradas e saídas**, cada uma com cor própria e total do mês.
 - **Registros com nome e valor** dentro de cada tabela. Clique no nome ou no valor para editar e no × para remover.
+- **Duplicar registro** pelo botão de cópia (⧉) na linha: cria logo abaixo um registro igual (nome, valor, data e marcação de paga), que entra no **desfazer**. No computador o botão aparece ao passar o mouse na linha; no celular fica sempre à mostra. A cópia de uma parcela vira um registro comum, sem ligação com a compra parcelada.
 - **Resumo do mês**: quanto entrou, quanto saiu, quanto sobrou e uma barra com o peso de cada tabela na renda.
 - **Mover tabelas** de posição arrastando pela alça ⠿ ou pelos botões **← Antes / Depois →** no menu ⋯. A ordem vale para todos os meses.
 - **Ordenar tabelas:** ao lado do título **Entradas** e **Saídas**, escolha **Manual (arrastar)**, **Nome A–Z**, **Nome Z–A**, **Maior valor**, **Menor valor** ou **Mais registros** (valor e registros do mês aberto). Fora do Manual, a alça de arrastar some.
